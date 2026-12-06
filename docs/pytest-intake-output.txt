@@ -1,0 +1,55 @@
+============================= test session starts ==============================
+platform linux -- Python 3.11.2, pytest-9.2.0, pluggy-1.7.0 -- /usr/bin/python3
+cachedir: .pytest_cache
+rootdir: /workspace
+plugins: anyio-4.16.0
+collecting ... collected 40 items
+
+tests/test_api.py::test_health_and_docs PASSED                           [  2%]
+tests/test_api.py::test_master_adjudication PASSED                       [  5%]
+tests/test_api.py::test_create_two_copies_and_metadata PASSED            [  7%]
+tests/test_api.py::test_range_read_guid_matches_metadata_and_download_overlap PASSED [ 10%]
+tests/test_api.py::test_range_validation_errors PASSED                   [ 12%]
+tests/test_api.py::test_verify_endpoint PASSED                           [ 15%]
+tests/test_api.py::test_count_limit PASSED                               [ 17%]
+tests/test_api.py::test_bad_primary_http_recovery PASSED                 [ 20%]
+tests/test_api.py::test_both_bad_http_refused PASSED                     [ 22%]
+tests/test_api.py::test_inconsistent_http_refused PASSED                 [ 25%]
+tests/test_api.py::test_missing_master_503 PASSED                        [ 27%]
+tests/test_gpt_core.py::test_crc32_known_vector PASSED                   [ 30%]
+tests/test_gpt_core.py::test_fixed_constraints PASSED                    [ 32%]
+tests/test_gpt_core.py::test_gpt_guid_mixed_endian_roundtrip PASSED      [ 35%]
+tests/test_gpt_core.py::test_protective_mbr_layout PASSED                [ 37%]
+tests/test_gpt_core.py::test_bad_disk_size_rejected PASSED               [ 40%]
+tests/test_gpt_core.py::test_sample_master_valid_and_consistent PASSED   [ 42%]
+tests/test_gpt_core.py::test_header_crc_independently_recomputed PASSED  [ 45%]
+tests/test_gpt_core.py::test_copy_gets_independent_guids_and_preserves_content PASSED [ 47%]
+tests/test_gpt_core.py::test_seeded_guid_factory_is_deterministic PASSED [ 50%]
+tests/test_gpt_core.py::test_streaming_file_copy_and_verify PASSED       [ 52%]
+tests/test_gpt_core.py::test_bad_primary_header_rebuild_from_backup PASSED [ 55%]
+tests/test_gpt_core.py::test_bad_primary_entries_rebuild_from_backup PASSED [ 57%]
+tests/test_gpt_core.py::test_both_tables_bad_refused PASSED              [ 60%]
+tests/test_gpt_core.py::test_both_valid_but_inconsistent_refused PASSED  [ 62%]
+tests/test_gpt_core.py::test_fixture_manifest_expected PASSED            [ 65%]
+tests/test_intake.py::test_intake_sample_preserves_original_guids_and_readback PASSED [ 67%]
+tests/test_intake.py::test_intake_json_body_chinese_name_and_alias_routes PASSED [ 70%]
+tests/test_intake.py::test_duplicate_disk_guid_conflict_reports_copy_no PASSED [ 72%]
+tests/test_intake.py::test_duplicate_partuuid_with_new_disk_guid_reports_copy_no PASSED [ 75%]
+tests/test_intake.py::test_intake_requires_both_tables_valid_and_consistent PASSED [ 77%]
+tests/test_intake.py::test_safe_inbox_path_rejects_traversal PASSED      [ 80%]
+tests/test_intake.py::test_cap_shared_between_intake_and_generation PASSED [ 82%]
+tests/test_intake.py::test_concurrent_same_file_exactly_one_accepts_and_reports_no PASSED [ 85%]
+tests/test_intake.py::test_concurrent_distinct_files_cap_never_exceeded PASSED [ 87%]
+tests/test_intake.py::test_mixed_intake_and_generation_concurrent_cap PASSED [ 90%]
+tests/test_intake.py::test_interrupted_and_rejected_images_invisible_before_and_after_restart PASSED [ 92%]
+tests/test_intake.py::test_pinned_fd_keeps_original_inode_after_atomic_rename PASSED [ 95%]
+tests/test_intake.py::test_intake_after_same_name_swap_uses_current_named_image PASSED [ 97%]
+tests/test_intake.py::test_healthz_reports_inbox_and_shared_cap PASSED   [100%]
+
+=============================== warnings summary ===============================
+../tmp/pylibs/fastapi/testclient.py:1
+  /tmp/pylibs/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 40 passed, 1 warning in 15.71s ========================

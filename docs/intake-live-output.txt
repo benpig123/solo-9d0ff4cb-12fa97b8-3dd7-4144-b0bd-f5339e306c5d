@@ -1,0 +1,109 @@
+================================================================================
+验收入库（intake）真实 HTTP 实测原始记录（最终代码，并发准入重构后复跑）
+日期：2026-12-06
+命令：bash scripts/run_intake_check.sh
+环境：Ubuntu 6.8 / Python 3.11.2 / FastAPI 0.165.2 / httpx 0.29.0（依赖装在
+      /tmp/pylibs，以 PYTHONPATH 注入；服务入口与 Docker CMD 完全相同：
+      python -m uvicorn app.main:app --host 127.0.0.1 --port <port>）
+编排：scripts/run_intake_check.sh 启动 3 个真实 uvicorn：
+      demo    :18090  INBOX=/tmp/gpt-intake-live/demo/inbox    STORE=.../demo/copies    cap=100
+                      （场景1 样盘验收 + 场景2 同名换件风暴）
+      collide :18091  INBOX=.../collide/inbox                STORE=.../collide/copies  cap=100
+                      （场景3a 8 并发同一来件 GUID 撞号）
+      cap     :18092  INBOX=.../cap/inbox                     STORE=.../cap/copies      cap=5
+                      （场景3b 种子 + 3 验收/3 生成混合并发共用上限）
+驱动：tests/intake_live.py（httpx 走真实 TCP，39 项断言）
+结论：39/39 PASS，脚本退出码 0；三个库 blkid 独立交叉核对 PTUUID 全部一致；
+      三个库 .staging 残留文件数 = 0。
+复跑稳定性：tests/test_intake.py 14 项并发/重启测试连续 6 轮全过；全量 pytest 40 passed。
+说明：场景 2 换件风暴当轮胜出镜像为 A（SHA256 前缀 edc87583ad74c067，B 为
+      f9570520d16df3c8）；复跑时胜出方可能是 A 或 B，断言只要求“恰好等于其中
+      一份完整镜像”，结论稳定。场景 3b 当轮调度结果为 3 个验收 + 1 个生成成功、
+      2 个生成被上限拒绝（origins intake=4/generated=1 含种子）；每次复跑具体
+      哪些请求胜出取决于线程调度，但“恰好 4 成功 / 2 个 TOO_MANY / 总数 5 /
+      编号 1..5 连续”的断言稳定。
+================================================================================
+
+（以下为 tests/intake_live.py 原始输出，经 tee 保存）
+
+=== 场景 1：样盘按收件文件名验收入库（保留原 PARTUUID）===
+  服务就绪：http://127.0.0.1:18090 copy_count=0
+  [PASS] 1-0 healthz 正常且收件库同文件系统、上限 100 — inbox=/tmp/gpt-intake-live/demo/inbox same_fs=True
+  [PASS] 1-1 样盘已整份投递到收件目录（原子改名） — /tmp/gpt-intake-live/demo/inbox/offsite-dr-sample.raw 33554432B sha=1689ea21f6d7689e
+  [PASS] 1-2 GET /api/v1/inbox 列出收件文件且声明同文件系统 — files=['offsite-dr-sample.raw']
+  [PASS] 1-3 POST /api/v1/intake/{filename} -> 201 — HTTP 201 {"accepted":true,"message":"来件 offsite-dr-sample.raw 已验收入库为副本 #1，原磁盘 GUID 与 3 个分区 PARTUUID 原样保留","copy_no":1,"origin":"intake","inbox_name":"offsite-dr-sample.raw","filename":"copy-0001.raw","disk_gui
+  [PASS] 1-4 入库副本号=1 且 origin=intake、记录收件文件名 — copy_no=1
+  [PASS] 1-5 原样保留样盘原磁盘 GUID（未轮换） — got=EC1F5926-84D2-5E91-BBB0-42CB1098B776 expect=EC1F5926-84D2-5E91-BBB0-42CB1098B776
+  [PASS] 1-6 三个分区原 PARTUUID/名称/槽位全部原样保留 — F0426A90-AB2D-5EDA-AD0B-1A3B141AE8A5,D398331D-8206-5C98-81DA-6D818D6F82FD,1EBCA0B0-E597-5A26-AF4E-7BAD703C346D
+  [PASS] 1-7 验收报告：主备均有效、数组一致、保留 GUID 模式、校验 4 个 GUID — both-consistent-preserve-guid
+  [PASS] 1-8 入库 SHA256 与来件一致（同一份字节） — 1689ea21f6d7689e vs 1689ea21f6d7689e
+  [PASS] 1-9 /range@568 读出的磁盘 GUID 解码后等于原磁盘 GUID — decoded=EC1F5926-84D2-5E91-BBB0-42CB1098B776
+  [PASS] 1-10 三个分区 PARTUUID 偏移分段读取逐一核对通过（可沿用原 PARTUUID 挂载） — slot0=F0426A90-AB2D-5EDA-AD0B-1A3B141AE8A5 ; slot1=D398331D-8206-5C98-81DA-6D818D6F82FD ; slot2=1EBCA0B0-E597-5A26-AF4E-7BAD703C346D
+  [PASS] 1-11 入库副本 /verify 主备 CRC 全过且一致 — overall=True
+  [PASS] 1-12 整盘下载 200、长度 32MiB、SHA256 与入库来件完全一致 — len=33554432 sha=1689ea21f6d7689e
+  [PASS] 1-13 收件来件删除后收件目录为空 — count=0
+  [PASS] 1-14 来件被删除后仍能按副本号读回入库时全部原始字节 — sha=1689ea21f6d7689e
+  [PASS] 1-15 库内正式文件 copy-0001.raw 存在且哈希一致
+  [PASS] 1-16 JSON body 入口 POST /api/v1/intake -> 201 副本 #2 且 GUID 保留 — {"accepted":true,"message":"来件 json-demo.raw 已验收入库为副本 #2，原磁盘 GUID 与 1 个分区 PARTUUID 原样保留","copy_no":2,"origin":"intake","inbox_name":"json-demo.raw","filename":"
+
+=== 场景 2：同名文件中途原子换件，核验与入库必须是同一份镜像 ===
+  服务就绪：http://127.0.0.1:18090 copy_count=2
+  [PASS] 2-0 两块 64MiB 换件镜像各自主备有效且 GUID 不同 — A=A1A1A1A1-0001-4000-8000-00000000000A B=B1B1B1B1-0001-4000-8000-00000000000B size=67108864
+  换件线程在验收请求期间完成原子替换 10845 次（错误 0），请求耗时 0.57s
+  [PASS] 2-1 换件风暴中验收入库仍返回 201（钉住的是某一份完整镜像） — HTTP 201 {"accepted":true,"message":"来件 swap-race.raw 已验收入库为副本 #3，原磁盘 GUID 与 3 个分区 PARTUUID 原样保留","copy_no":3,"origin":"intake","inbox_name":"swap-race.raw","filename":"copy-0003.raw","disk_guid":"A1A1A1A1-000
+  [PASS] 2-2 入库整盘字节恰好等于 A 或 B 中的一份完整镜像（无拼接/无损坏） — winner=A dl_sha=edc87583ad74c067 A=edc87583ad74c067 B=f9570520d16df3c8
+  [PASS] 2-3 元数据磁盘 GUID 与胜出镜像一致，且等于验收报告 SHA 对应的同一份 — meta=A1A1A1A1-0001-4000-8000-00000000000A winner=A1A1A1A1-0001-4000-8000-00000000000A
+  [PASS] 2-4 入库副本主备 GPT 自检通过（核验的就是入库字节） — overall=True
+  [PASS] 2-5 换件确实发生过（>10 次原子替换），场景具备中段换件压力 — replacements=10845
+  [PASS] 2-6 请求前同名换件 C->D：验收 201 且入库的是当前命名内容 D — HTTP 201 got=D1D1D1D1-0001-4000-8000-00000000000D
+
+=== 场景 3a：8 个并发验收同一来件 -> 恰好 1 个入库，其余报冲突标识+副本号 ===
+  服务就绪：http://127.0.0.1:18091 copy_count=0
+  [PASS] 3a-0 撞号服务上限=100 且初始副本数=0 — cap=100 count=0
+  [PASS] 3a-1 8 个并发同名验收恰好 1 个 201 — 201=1 409=7 other=0 []
+  [PASS] 3a-2 其余 7 个全部 409 GUID_CONFLICT — codes=GUID_CONFLICT,GUID_CONFLICT,GUID_CONFLICT,GUID_CONFLICT,GUID_CONFLICT,GUID_CONFLICT,GUID_CONFLICT
+  [PASS] 3a-3 胜出者副本号=1（提交点连续编号）且保留 collide 原磁盘 GUID — winner_no=1 guid=C011DE00-0000-4000-8000-000000000001
+  [PASS] 3a-4 每个冲突响应都报出冲突标识与副本号 #1 — all 7 conflicts reference guid + existing_copy_no=1
+  [PASS] 3a-5 并发撞号后库中仍只有 1 份副本、无重号 — nos=[1]
+  [PASS] 3a-6 胜出副本 #1 按号读磁盘 GUID@568 与原 GUID 一致
+  [PASS] 3a-7 正式文件仅 copy-0001.raw 且 .staging 无残留 — files=['copy-0001.raw'] staging=[]
+
+=== 场景 3b：验收/生成混合并发共用 MAX_TOTAL_COPIES=5（已有种子 #1）===
+  服务就绪：http://127.0.0.1:18092 copy_count=0
+  [PASS] 3b-0 cap 服务上限=5 且初始副本数=0 — cap=5 count=0
+  [PASS] 3b-1 种子验收 -> 201 副本 #1 — HTTP 201
+  [PASS] 3b-2 6 个混合并发请求中恰好 4 个成功（上限剩余名额 5-1） — results=intake:201/OK,intake:201/OK,intake:201/OK,generate:400/TOO_MANY_COPIES,generate:201/OK,generate:400/TOO_MANY_COPIES
+  [PASS] 3b-3 其余 2 个均被共用上限拒绝 TOO_MANY_COPIES(400) — cap_rejects=2 other=[]
+  [PASS] 3b-4 最终副本总数=5 且副本号恰为 1..5（验收/生成共用上限、连续无重号） — nos=[1, 2, 3, 4, 5] origins={'intake': 4, 'generated': 1}
+  [PASS] 3b-5 1..5 全部副本按号读磁盘 GUID@568 与元数据一致
+  [PASS] 3b-6 库内正式文件恰为 copy-0001..0005 且 .staging 无残留 — files=['copy-0001.raw', 'copy-0002.raw', 'copy-0003.raw', 'copy-0004.raw', 'copy-0005.raw'] staging=[]
+
+================ 验收入库实测汇总 ================
+检查项 39 个：通过 39，失败 0
+全部通过 ✅
+
+================================================================================
+blkid 独立交叉核对（scripts/run_intake_check.sh 第 3 步原始输出）
+================================================================================
+# blkid demo copy-0001.raw（场景1 样盘验收入库，期望 PTUUID=ec1f5926-84d2-5e91-bbb0-42cb1098b776）
+PTUUID=ec1f5926-84d2-5e91-bbb0-42cb1098b776
+PTTYPE=gpt
+# blkid collide copy-0001.raw（场景3a 并发撞号胜出副本，期望 PTUUID=c011de00-0000-4000-8000-000000000001）
+PTUUID=c011de00-0000-4000-8000-000000000001
+PTTYPE=gpt
+# blkid cap copy-0001.raw（场景3b 上限种子，期望 PTUUID=5eed0001-0000-4000-8000-000000000001）
+PTUUID=5eed0001-0000-4000-8000-000000000001
+PTTYPE=gpt
+# .staging 残留文件数（三个库都应为 0）
+0
+# 副本文件清单
+demo/copies/copy-0001.raw
+demo/copies/copy-0002.raw
+demo/copies/copy-0003.raw
+demo/copies/copy-0004.raw
+collide/copies/copy-0001.raw
+cap/copies/copy-0001.raw
+cap/copies/copy-0002.raw
+cap/copies/copy-0003.raw
+cap/copies/copy-0004.raw
+cap/copies/copy-0005.raw

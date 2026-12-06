@@ -13,5 +13,6 @@ if ! python3 -c 'import fastapi, uvicorn' 2>/dev/null; then
 fi
 
 export MASTER_RAW_PATH="${MASTER_RAW_PATH:-$PWD/data/sample-master.raw}"
+export INBOX_DIR="${INBOX_DIR:-$PWD/data/inbox}"
 export COPY_STORE_DIR="${COPY_STORE_DIR:-$PWD/data/copies}"
 exec python3 -m uvicorn app.main:app --host "${HOST:-0.0.0.0}" --port "${PORT:-8000}"

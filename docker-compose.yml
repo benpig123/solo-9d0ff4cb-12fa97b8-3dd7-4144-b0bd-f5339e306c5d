@@ -10,10 +10,15 @@ services:
     environment:
       # 容器内母盘路径；默认使用随仓库/镜像提供的演示样盘
       MASTER_RAW_PATH: /app/data/sample-master.raw
+      # 异地来件收件目录（按收件文件名验收入库的入口）；与副本库同在 /app/data
+      # 绑定卷内，宿主机上即 ./data/inbox 与 ./data/copies，二者同一文件系统，
+      # 来件只整份投递或原子替换（rename），满足验收钉住同一份镜像的前提。
+      INBOX_DIR: /app/data/inbox
       # 生成的副本与注册表落盘位置（绑定到宿主机 ./data/copies）
       COPY_STORE_DIR: /app/data/copies
       MAX_RANGE_BYTES: "67108864"
       MAX_BATCH: "16"
+      # 母盘生成与来件验收入库共用的副本总数上限；并发也不会超限
       MAX_TOTAL_COPIES: "100"
     volumes:
       # 仓库内 data/ 含 sample-master.raw；副本写入 data/copies/，重启不丢

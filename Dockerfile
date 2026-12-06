@@ -16,13 +16,15 @@ RUN python -m pip install --upgrade pip \
 COPY app ./app
 COPY scripts ./scripts
 
-# 构建期生成随镜像提供的确定性演示样盘（compose 也可用 ./data 绑定挂载覆盖）
-RUN mkdir -p /app/data \
+# 构建期生成随镜像提供的确定性演示样盘（compose 也可用 ./data 绑定挂载覆盖）；
+# 同时预建异地来件收件目录（运行时 compose 把 ./data 绑到 /app/data，目录会在宿主机侧）
+RUN mkdir -p /app/data/inbox /app/data/copies \
     && python scripts/make_sample_master.py --path /app/data/sample-master.raw
 
 EXPOSE 8000
 
 ENV MASTER_RAW_PATH=/app/data/sample-master.raw \
+    INBOX_DIR=/app/data/inbox \
     COPY_STORE_DIR=/app/data/copies \
     HOST=0.0.0.0 \
     PORT=8000

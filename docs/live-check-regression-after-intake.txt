@@ -1,0 +1,130 @@
+== [1/4] 生成故障夹具 ==
+夹具目录：/tmp/gpt-dr-live/fixtures
+/tmp/gpt-dr-live/fixtures/bad-primary-entries.raw
+/tmp/gpt-dr-live/fixtures/bad-primary-header.raw
+/tmp/gpt-dr-live/fixtures/both-bad.raw
+/tmp/gpt-dr-live/fixtures/inconsistent.raw
+/tmp/gpt-dr-live/fixtures/sample-master.raw
+== 启动 server[main] 127.0.0.1:18080 master=/workspace/data/sample-master.raw ==
+== 启动 server[bad-primary] 127.0.0.1:18081 master=/tmp/gpt-dr-live/fixtures/bad-primary-header.raw ==
+== 启动 server[both-bad] 127.0.0.1:18082 master=/tmp/gpt-dr-live/fixtures/both-bad.raw ==
+== 启动 server[inconsistent] 127.0.0.1:18083 master=/tmp/gpt-dr-live/fixtures/inconsistent.raw ==
+== [2/4] 等待服务就绪 ==
+server :18080 healthy
+server :18081 healthy
+server :18082 healthy
+server :18083 healthy
+== [3/4] 运行 HTTP 端到端实测 ==
+
+=== 场景 A：完好样盘 -> 生成两份副本 -> 分段读取核对编号 + 重叠一致性 ===
+  服务就绪：http://127.0.0.1:18080 (ok)
+  [PASS] A0 healthz 正常且约束为 512/128/128 — copy_count=0
+  [PASS] A1 母盘主备均有效且裁决 both-consistent — 主表与备份表均有效且分区项数组逐字节一致；以主表为来源，为每个副本重新分配磁盘 GUID 与各分区 PARTUUID，并重算主备 CRC。
+  [PASS] A2 样盘含 3 个分区（含中文名） — 灾备主数据,DR-LOG-01,归档副本
+  [PASS] A3 POST /copies count=2 返回 201 — HTTP 201
+  [PASS] A4 副本号为 1、2
+  [PASS] A5 两份副本磁盘 GUID 相互独立 — #1=7D36D133-F32F-4812-BB33-585C622999AD / #2=4960A809-AA83-4143-8CCD-79684A68B007
+  [PASS] A6 副本磁盘 GUID 均不同于母盘 — master=EC1F5926-84D2-5E91-BBB0-42CB1098B776
+  [PASS] A7-#1 自检主备 CRC 全过且数组一致 — primary_crc_ok=True
+  [PASS] A8-#1 分段读取磁盘 GUID@568 与元数据一致（编号核对） — 读到 7D36D133-F32F-4812-BB33-585C622999AD / 元数据 7D36D133-F32F-4812-BB33-585C622999AD
+  [PASS] A8b-#1 range 响应头带 Content-Range/X-SHA256 — bytes 568-583/33554432
+  [PASS] A9-#1 slot0 分段读取 PARTUUID@1040 与元数据一致 — 灾备主数据: D7B59147-DCC4-4CB8-B4A0-BC30FF98CBB9
+  [PASS] A9b-#1 slot0 类型 GUID 保留 — EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+  [PASS] A10-#1 灾备主数据 首扇区内容与母盘逐字节一致 — GPT-DR-SAMPLE/v1 | master=
+  [PASS] A11-#1 灾备主数据 中部区间@1052928 与母盘一致
+  [PASS] A9-#1 slot1 分段读取 PARTUUID@1168 与元数据一致 — DR-LOG-01: 93BFAAA2-C97D-42CA-B8D1-2F8334AE9C0A
+  [PASS] A9b-#1 slot1 类型 GUID 保留 — 0FC63DAF-8483-4772-8E79-3D69D8477DE4
+  [PASS] A10-#1 DR-LOG-01 首扇区内容与母盘逐字节一致 — GPT-DR-SAMPLE/v1 | master=
+  [PASS] A11-#1 DR-LOG-01 中部区间@12587264 与母盘一致
+  [PASS] A9-#1 slot2 分段读取 PARTUUID@1296 与元数据一致 — 归档副本: A277A21D-C50C-4A24-BEA9-7D672C85FF74
+  [PASS] A9b-#1 slot2 类型 GUID 保留 — EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+  [PASS] A10-#1 归档副本 首扇区内容与母盘逐字节一致 — GPT-DR-SAMPLE/v1 | master=
+  [PASS] A11-#1 归档副本 中部区间@20975872 与母盘一致
+  [PASS] A7-#2 自检主备 CRC 全过且数组一致 — primary_crc_ok=True
+  [PASS] A8-#2 分段读取磁盘 GUID@568 与元数据一致（编号核对） — 读到 4960A809-AA83-4143-8CCD-79684A68B007 / 元数据 4960A809-AA83-4143-8CCD-79684A68B007
+  [PASS] A8b-#2 range 响应头带 Content-Range/X-SHA256 — bytes 568-583/33554432
+  [PASS] A9-#2 slot0 分段读取 PARTUUID@1040 与元数据一致 — 灾备主数据: 47D258F7-C9DC-48F1-88B0-72412ABA4689
+  [PASS] A9b-#2 slot0 类型 GUID 保留 — EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+  [PASS] A10-#2 灾备主数据 首扇区内容与母盘逐字节一致 — GPT-DR-SAMPLE/v1 | master=
+  [PASS] A11-#2 灾备主数据 中部区间@1052928 与母盘一致
+  [PASS] A9-#2 slot1 分段读取 PARTUUID@1168 与元数据一致 — DR-LOG-01: 90B80E7C-F278-434B-A19E-5B36A900B01D
+  [PASS] A9b-#2 slot1 类型 GUID 保留 — 0FC63DAF-8483-4772-8E79-3D69D8477DE4
+  [PASS] A10-#2 DR-LOG-01 首扇区内容与母盘逐字节一致 — GPT-DR-SAMPLE/v1 | master=
+  [PASS] A11-#2 DR-LOG-01 中部区间@12587264 与母盘一致
+  [PASS] A9-#2 slot2 分段读取 PARTUUID@1296 与元数据一致 — 归档副本: CAD57D24-ACD0-4E58-BC52-28425F0E9BBE
+  [PASS] A9b-#2 slot2 类型 GUID 保留 — EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+  [PASS] A10-#2 归档副本 首扇区内容与母盘逐字节一致 — GPT-DR-SAMPLE/v1 | master=
+  [PASS] A11-#2 归档副本 中部区间@20975872 与母盘一致
+  [PASS] A12 两份副本同一分区内容分段读取一致
+  [PASS] A13 两份副本同一槽位 PARTUUID 分段读取互不相同
+  [PASS] A14 两份副本磁盘 GUID 分段读取互不相同
+  [PASS] A15-#1 整盘下载 200 且长度=镜像大小 — 33554432 vs 33554432
+  [PASS] A16-#1 整盘 SHA256 与注册表一致 — 3b04c8a810c9c81b
+  [PASS] A17-#1 下载字节与落盘文件一致
+  [PASS] A18-#1 重叠一致 range[0,512) == 下载切片
+  [PASS] A18-#1 重叠一致 range[568,584) == 下载切片
+  [PASS] A18-#1 重叠一致 range[1040,1056) == 下载切片
+  [PASS] A18-#1 重叠一致 range[1049353,1051401) == 下载切片
+  [PASS] A18-#1 重叠一致 range[20983865,20984198) == 下载切片
+  [PASS] A19-#1 下载 Range 请求返回 206 且与 /range 同区间一致 — bytes 2048-4095/33554432
+  [PASS] A15-#2 整盘下载 200 且长度=镜像大小 — 33554432 vs 33554432
+  [PASS] A16-#2 整盘 SHA256 与注册表一致 — f483cd8be49ae7c0
+  [PASS] A17-#2 下载字节与落盘文件一致
+  [PASS] A18-#2 重叠一致 range[0,512) == 下载切片
+  [PASS] A18-#2 重叠一致 range[568,584) == 下载切片
+  [PASS] A18-#2 重叠一致 range[1040,1056) == 下载切片
+  [PASS] A18-#2 重叠一致 range[1049353,1051401) == 下载切片
+  [PASS] A18-#2 重叠一致 range[20983865,20984198) == 下载切片
+  [PASS] A19-#2 下载 Range 请求返回 206 且与 /range 同区间一致 — bytes 2048-4095/33554432
+
+=== 场景 B：坏主表（主头 CRC 失败）-> 以备份表重建两份副本 ===
+  服务就绪：http://127.0.0.1:18081 (ok)
+  [PASS] B1 主表判定无效且原因为 HEADER_CRC_MISMATCH — 主表无效：primary GPT 头 CRC32 校验失败：存储 0x95420148，实算 0x7BB928A1（头部可能被损坏或篡改）
+  [PASS] B2 备份表有效
+  [PASS] B3 裁决为 generate / backup-only（用备份重建） — 仅备份 GPT 表有效（主表无效：primary GPT 头 CRC32 校验失败：存储 0x95420148，实算 0x7BB928A1（头部可能被损坏或篡改））；按规则以备份表重建主表，并重写主备
+  [PASS] B4 坏主表情况下仍成功生成两份副本 — HTTP 201 {"batch_id":"batch-a6e71532c438","count":2,"note":null,"source_adjudication":{"decision":"generate","source_table":"backup","mode":"backup-only","message":"仅备份 GPT 表有效（主表无效：primary GPT 头 CRC32 校验失败：存储
+  [PASS] B5 副本编号 1、2 且来源标记为 backup
+  [PASS] B6-#1 重建副本主备均有效、CRC 通过、数组一致 — []
+  [PASS] B7-#1 新磁盘 GUID 分段读取与元数据一致
+  [PASS] B8-#1 灾备主数据 PARTUUID 已换新且可按偏移读出
+  [PASS] B9-#1 灾备主数据 分区内容在主表损坏后仍完整保留
+  [PASS] B8-#1 DR-LOG-01 PARTUUID 已换新且可按偏移读出
+  [PASS] B9-#1 DR-LOG-01 分区内容在主表损坏后仍完整保留
+  [PASS] B8-#1 归档副本 PARTUUID 已换新且可按偏移读出
+  [PASS] B9-#1 归档副本 分区内容在主表损坏后仍完整保留
+  [PASS] B10-#1 重叠字节一致（range vs download）
+  [PASS] B6-#2 重建副本主备均有效、CRC 通过、数组一致 — []
+  [PASS] B7-#2 新磁盘 GUID 分段读取与元数据一致
+  [PASS] B8-#2 灾备主数据 PARTUUID 已换新且可按偏移读出
+  [PASS] B9-#2 灾备主数据 分区内容在主表损坏后仍完整保留
+  [PASS] B8-#2 DR-LOG-01 PARTUUID 已换新且可按偏移读出
+  [PASS] B9-#2 DR-LOG-01 分区内容在主表损坏后仍完整保留
+  [PASS] B8-#2 归档副本 PARTUUID 已换新且可按偏移读出
+  [PASS] B9-#2 归档副本 分区内容在主表损坏后仍完整保留
+  [PASS] B10-#2 重叠字节一致（range vs download）
+
+=== 场景 C：主备两份都坏 -> 拒绝生成并说明原因 ===
+  服务就绪：http://127.0.0.1:18082 (ok)
+  [PASS] C1 体检显示主备均无效
+  [PASS] C2 裁决为 refuse / BOTH_TABLES_BAD — 主 GPT 表与备份 GPT 表均无效（均未通过签名/结构/CRC32 校验），没有任何一份可用的分区表，拒绝生成副本。
+  [PASS] C3 同时给出主表与备份表的具体原因 — P: 主表无效：primary GPT 头 CRC32 校验失败：存储 0x95420148，实算 0xD3F0658D（头部 | B: 备份表无效：backup GPT 头 CRC32 校验失败：存储 0xF732D9E0，实算 0x19C9F009（头部
+  [PASS] C4 POST 被拒绝 HTTP 409 且 code=BOTH_TABLES_BAD — HTTP 409
+  [PASS] C5 拒绝后副本列表为空
+
+=== 场景 D：主备都有效但不一致 -> 拒绝生成并定位差异 ===
+  服务就绪：http://127.0.0.1:18083 (ok)
+  [PASS] D1 两份表各自 CRC 有效
+  [PASS] D2 裁决为 refuse / TABLES_INCONSISTENT — 主备两份 GPT 表都通过了 CRC32 校验，但内容相互不一致；为避免擅自选择错误表，拒绝生成副本。
+  - 分区项数组内容不一致：首个差异位于数组字节偏移 16（slot 0 分区项内偏移 16，字段 UniquePartitionGUID（分区唯一 GUID/PARTUUID））；主备数组并非同一份副本，不能任选
+  [PASS] D3 原因定位到 UniquePartitionGUID 字段差异 — 主备两份 GPT 表都通过了 CRC32 校验，但内容相互不一致；为避免擅自选择错误表，拒绝生成副本。
+  - 分区项数组内容不一致：首个差异位于数组字节偏移 16（slot 0 分区项内偏移 16，字段 UniquePartitionGUID（分区唯一 GUID/PARTUUID））；主备数组并非同一份副本，不能任选其一重建
+  - 两份分区项数组共有 16 个字节不同
+  [PASS] D4 POST 被拒绝 HTTP 409 且 code=TABLES_INCONSISTENT — HTTP 409
+  [PASS] D5 拒绝后副本列表为空
+
+================ 实测汇总 ================
+检查项 91 个：通过 91，失败 0
+全部通过 ✅
+== [4/4] 实测结束，e2e 退出码=0 ==
+服务器日志：/tmp/gpt-dr-live/server-main.log / server-bad-primary.log / server-both-bad.log / server-inconsistent.log
+== 清理服务器进程 ==

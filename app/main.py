@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from . import copies as copies_mod
 from . import gpt
+from . import intake as intake_mod
 from .config import Settings, settings as default_settings
 from .sample import build_sample_master
 from .store import CopyStore
@@ -31,6 +32,14 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 class CreateCopiesRequest(BaseModel):
     count: int = Field(default=2, ge=1, description="本次批量生成的副本数量（1..MAX_BATCH，默认 2）")
     note: str | None = Field(default=None, max_length=200, description="可选备注，仅记录在本次批次响应中")
+
+
+class IntakeByBodyRequest(BaseModel):
+    filename: str = Field(
+        ..., min_length=1, max_length=255,
+        description="收件目录（INBOX_DIR）中的来件文件名，必须是单层裸文件名，如 offsite-dr-20261206.raw",
+    )
+    note: str | None = Field(default=None, max_length=200, description="可选备注，仅记录在验收响应中")
 
 
 def create_app(cfg: Settings | None = None) -> FastAPI:
@@ -47,14 +56,20 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         title="GPT 灾备数据盘副本服务",
         version="1.0.0",
         description=(
-            "从本地只读 RAW 母盘生成多份 GPT 副本。\n\n"
+            "从本地只读 RAW 母盘生成多份 GPT 副本，**并支持把异地送来的 RAW 灾备盘"
+            "按收件文件名验收入库**。\n\n"
             "固定约束：512 字节扇区、128 个分区项、每项 128 字节。\n"
-            "裁决规则：主备表仅一份有效时用有效份重建；两份都坏、或都有效但不一致时返回 409 并说明原因。\n"
-            "每份副本分配独立新磁盘 GUID 与分区 PARTUUID，主备 GPT 均重算 CRC32 且逐字节一致；"
+            "生成裁决规则：主备表仅一份有效时用有效份重建；两份都坏、或都有效但不一致时返回 409 并说明原因。\n"
+            "生成的每份副本分配独立新磁盘 GUID 与分区 PARTUUID，主备 GPT 均重算 CRC32 且逐字节一致；"
             "分区类型/位置/名称/内容保留。\n\n"
+            "**验收入库（`POST /api/v1/intake/{filename}`）**：收件目录中的来件只整份投递或原子替换；"
+            "服务钉住验收时的同一份镜像做流式搬运，主备 GPT 都校验通过且一致才入库，"
+            "并**原样保留来件磁盘 GUID 与原 PARTUUID**（可直接沿用原 PARTUUID 挂载）；"
+            "磁盘 GUID 或任一 PARTUUID 与库中副本重复时返回 409 与冲突标识、副本号。"
+            "验收与生成共用 `MAX_TOTAL_COPIES` 上限，并发也不会超限。\n\n"
             "读取方式：`/api/v1/copies/{n}/range` 按字节范围分段读取（用于按副本号核对 PARTUUID）；"
             "`/api/v1/copies/{n}/download` 下载整盘 RAW（支持 HTTP Range）。"
-            "两种方式的重叠字节一致。"
+            "两种方式的重叠字节一致；入库后即使收件来件被替换或删除，库内副本仍可读回入库时的全部原始字节。"
         ),
         lifespan=lifespan,
         docs_url=None,  # 使用本地 Swagger 资源自定义 /docs
@@ -62,12 +77,14 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
         openapi_tags=[
             {"name": "meta", "description": "健康检查与服务信息"},
             {"name": "master", "description": "本地 RAW 母盘体检与主备表裁决"},
+            {"name": "intake", "description": "异地来件按收件文件名验收入库（保留原 PARTUUID、GUID 查重、共用上限）"},
             {"name": "copies", "description": "副本生成、列表、元数据与 GPT 自检"},
             {"name": "reads", "description": "按副本号分段读取与整盘下载"},
         ],
     )
 
     store = CopyStore(cfg.copy_store_dir)
+    cfg.inbox_dir.mkdir(parents=True, exist_ok=True)
     app.state.settings = cfg
     app.state.store = store
 
@@ -104,6 +121,11 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
     @app.get("/healthz", tags=["meta"], summary="健康检查")
     async def healthz():
         master_exists = cfg.master_raw_path.is_file()
+        inbox_files = await run_in_threadpool(intake_mod.list_inbox_files, cfg.inbox_dir)
+        try:
+            same_fs = cfg.inbox_dir.stat().st_dev == cfg.copy_store_dir.stat().st_dev
+        except OSError:
+            same_fs = False
         payload = {
             "status": "ok",
             "service": "gpt-dr-copy",
@@ -111,7 +133,11 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
             "master_path": str(cfg.master_raw_path),
             "master_exists": master_exists,
             "copy_store_dir": str(cfg.copy_store_dir),
+            "inbox_dir": str(cfg.inbox_dir),
+            "inbox_file_count": len(inbox_files),
+            "inbox_and_store_same_filesystem": same_fs,
             "copy_count": store.count(),
+            "max_total_copies": cfg.max_total_copies,
             "constraints": {
                 "sector_size": gpt.SECTOR_SIZE,
                 "max_partition_entries": gpt.MAX_PARTITION_ENTRIES,
@@ -185,6 +211,96 @@ def create_app(cfg: Settings | None = None) -> FastAPI:
             "adjudication": adjudication,
             "partitions": [e.to_meta() for e in insp.all_partitions()],
         }
+
+    # ---------------------------------------------------------------- intake
+
+    async def _run_intake(filename: str, note: str | None) -> dict:
+        """所有验收入口的公共实现：线程池执行加锁的入库流水线并映射错误码。"""
+        try:
+            rec, report = await run_in_threadpool(
+                store.intake_from_inbox,
+                cfg.inbox_dir,
+                filename,
+                max_total=cfg.max_total_copies,
+                note=note,
+            )
+        except intake_mod.IntakeRejected as exc:
+            # 文件名非法/缺失 4xx；GPT 不合格或 GUID 冲突 409（异常自带 http_status）
+            raise HTTPException(
+                status_code=exc.http_status, detail=exc.to_detail()
+            ) from exc
+        except gpt.GptError as exc:
+            # 共用上限 TOO_MANY_COPIES 等存储层错误：与 POST /copies 一致映射 400
+            raise HTTPException(status_code=400, detail=exc.to_dict()) from exc
+
+        return {
+            "accepted": True,
+            "message": f"来件 {filename} 已验收入库为副本 #{rec.copy_no}，"
+                       f"原磁盘 GUID 与 {len(rec.partitions)} 个分区 PARTUUID 原样保留",
+            "copy_no": rec.copy_no,
+            "origin": rec.origin,
+            "inbox_name": rec.inbox_name,
+            "filename": rec.filename,
+            "disk_guid": rec.disk_guid,
+            "size_bytes": rec.size_bytes,
+            "sha256": rec.sha256,
+            "note": note,
+            "copy": rec.to_dict(),
+            "intake": report,
+        }
+
+    @app.get(
+        "/api/v1/inbox",
+        tags=["intake"],
+        summary="列出收件目录中可验收的来件文件（按收件文件名）",
+    )
+    async def list_inbox():
+        files = await run_in_threadpool(intake_mod.list_inbox_files, cfg.inbox_dir)
+        try:
+            same_fs = cfg.inbox_dir.stat().st_dev == cfg.copy_store_dir.stat().st_dev
+        except OSError:
+            same_fs = False
+        return {
+            "inbox_dir": str(cfg.inbox_dir),
+            "copy_store_dir": str(cfg.copy_store_dir),
+            "inbox_and_store_same_filesystem": same_fs,
+            "delivery_contract": "来件仅整份投递或同文件系统原子替换（rename）；验收按文件名钉住同一份镜像",
+            "count": len(files),
+            "files": files,
+        }
+
+    @app.post(
+        "/api/v1/intake/{filename}",
+        status_code=201,
+        tags=["intake"],
+        summary="按收件文件名验收入库（保留原磁盘 GUID / PARTUUID，主备 GPT 均须通过且一致）",
+    )
+    async def intake_by_filename(
+        filename: str,
+        note: str | None = Query(default=None, max_length=200, description="可选备注"),
+    ):
+        return await _run_intake(filename, note)
+
+    @app.post(
+        "/api/v1/intake",
+        status_code=201,
+        tags=["intake"],
+        summary="按收件文件名验收入库（JSON body 指定 filename；与路径式入口等价）",
+    )
+    async def intake_by_body(body: IntakeByBodyRequest):
+        return await _run_intake(body.filename, body.note)
+
+    @app.post(
+        "/api/v1/inbox/{filename}/accept",
+        status_code=201,
+        tags=["intake"],
+        summary="收件目录来件验收入库（/api/v1/intake/{filename} 的别名入口）",
+    )
+    async def intake_by_inbox_alias(
+        filename: str,
+        note: str | None = Query(default=None, max_length=200),
+    ):
+        return await _run_intake(filename, note)
 
     # ---------------------------------------------------------------- copies
 

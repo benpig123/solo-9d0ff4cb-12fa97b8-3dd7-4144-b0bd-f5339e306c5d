@@ -627,27 +627,37 @@ def inspect_path(path: str | Path) -> DiskInspection:
     p = Path(path)
     size = p.stat().st_size
     with open(p, "rb") as fh:
-        try:
-            layout = DiskLayout(size)
-        except GptError as exc:
-            bad = TableStatus(
-                kind="primary", valid=False, code=exc.code, reason=f"主表无法体检：{exc.message}"
-            )
-            bad_b = TableStatus(
-                kind="backup", valid=False, code=exc.code, reason=f"备份表无法体检：{exc.message}"
-            )
-            return DiskInspection(size, None, bad, bad_b)
+        return inspect_file_object(fh, size)
 
-        def read_at(lba: int, n: int) -> bytes:
-            fh.seek(lba * SECTOR_SIZE)
-            return fh.read(n)
 
-        data_primary_hdr = read_at(layout.primary_header_lba, SECTOR_SIZE)
-        data_primary_arr = read_at(layout.primary_entries_lba, ENTRY_ARRAY_BYTES)
-        data_backup_hdr = read_at(layout.backup_header_lba, SECTOR_SIZE)
-        data_backup_arr = read_at(layout.backup_entries_lba, ENTRY_ARRAY_BYTES)
+def inspect_file_object(fh, size: int) -> DiskInspection:
+    """对一个已打开的二进制文件对象做双表体检（只 seek/read 四个必要扇区组）。
 
-    # 复用基于字节的校验逻辑：拼出每表所需的最小上下文不便于复用，
+    调用方可以让 ``fh`` 指向一个被固定的打开句柄（例如收件文件 ``os.open`` 后
+    保持的 fd），从而保证体检的是某一时刻钉住的同一份 inode 镜像，
+    不会因为路径上的同名文件被原子替换而读到另一份。
+    """
+    try:
+        layout = DiskLayout(size)
+    except GptError as exc:
+        bad = TableStatus(
+            kind="primary", valid=False, code=exc.code, reason=f"主表无法体检：{exc.message}"
+        )
+        bad_b = TableStatus(
+            kind="backup", valid=False, code=exc.code, reason=f"备份表无法体检：{exc.message}"
+        )
+        return DiskInspection(size, None, bad, bad_b)
+
+    def read_at(lba: int, n: int) -> bytes:
+        fh.seek(lba * SECTOR_SIZE)
+        return fh.read(n)
+
+    data_primary_hdr = read_at(layout.primary_header_lba, SECTOR_SIZE)
+    data_primary_arr = read_at(layout.primary_entries_lba, ENTRY_ARRAY_BYTES)
+    data_backup_hdr = read_at(layout.backup_header_lba, SECTOR_SIZE)
+    data_backup_arr = read_at(layout.backup_entries_lba, ENTRY_ARRAY_BYTES)
+
+    # 复用基于字节片段的校验逻辑：拼出每表所需的最小上下文不便于复用，
     # 这里直接用“整盘片段”方式构造仅含相关区域的检查器。
     primary = _inspect_from_parts(
         "primary", layout, data_primary_hdr, data_primary_arr, read_at

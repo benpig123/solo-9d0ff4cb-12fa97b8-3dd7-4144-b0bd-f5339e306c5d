@@ -83,12 +83,27 @@
   </section>
 
   <section class="panel">
-    <h2>③ 副本清单</h2>
-    <div id="copyList" class="muted">尚未生成副本。</div>
+    <h2>③ 异地来件验收入库（按收件文件名 · 沿用原 PARTUUID）</h2>
+    <div class="row">
+      <button class="sec" onclick="loadInbox()">刷新收件目录</button>
+      <span id="inboxDir" class="muted">读取中…</span>
+    </div>
+    <div class="row">
+      收件文件名
+      <select id="inboxFile" style="min-width:320px"></select>
+      <button onclick="acceptIntake()">验收入库</button>
+      <span class="muted">来件须整份投递或原子替换；主备 GPT 均通过且一致、GUID 不撞库才入库</span>
+    </div>
+    <div id="inboxResult"></div>
   </section>
 
   <section class="panel">
-    <h2>④ 按副本号分段读取 · 核对编号（PARTUUID）</h2>
+    <h2>④ 副本清单（生成与验收入库共用编号与总数上限）</h2>
+    <div id="copyList" class="muted">尚未生成/入库副本。</div>
+  </section>
+
+  <section class="panel">
+    <h2>⑤ 按副本号分段读取 · 核对编号（PARTUUID）</h2>
     <div class="row">
       副本号
       <select id="copyNo" onchange="onCopyChange()"></select>
@@ -176,14 +191,70 @@ async function createCopies(){
 async function loadCopies(){
   const d = await api('/api/v1/copies'); copies = d.copies;
   const sel = $('copyNo'); const cur = sel.value;
-  sel.innerHTML = copies.map(c=>`<option value="${c.copy_no}">副本 #${c.copy_no}（${c.size_bytes} B）</option>`).join('');
+  sel.innerHTML = copies.map(c=>`<option value="${c.copy_no}">副本 #${c.copy_no}（${c.size_bytes} B · ${originLabel(c)}）</option>`).join('');
   if(copies.length){ sel.value = cur || copies[0].copy_no; }
-  $('copyList').innerHTML = copies.length ? `<table><thead><tr><th>副本号</th><th>批次</th><th>来源表</th><th>磁盘 GUID（新）</th><th>分区数</th><th>SHA256</th><th>操作</th></tr></thead><tbody>
-    ${copies.map(c=>`<tr><td><b>#${c.copy_no}</b></td><td class="mono">${esc(c.batch_id)}</td><td>${esc(c.source_table)} / ${esc(c.mode)}</td>
+  $('copyList').innerHTML = copies.length ? `<table><thead><tr><th>副本号</th><th>来源</th><th>批次/收件名</th><th>来源表/模式</th><th>磁盘 GUID</th><th>分区数</th><th>SHA256</th><th>操作</th></tr></thead><tbody>
+    ${copies.map(c=>`<tr><td><b>#${c.copy_no}</b></td><td>${originBadge(c)}</td><td class="mono">${esc(c.origin==='intake'?('📥 '+c.inbox_name):c.batch_id)}</td>
+      <td>${esc(c.source_table)} / ${esc(c.mode)}</td>
       <td class="mono">${esc(c.disk_guid)}</td><td>${c.partitions.length}</td><td class="mono">${esc((c.sha256||'').slice(0,16))}…</td>
       <td><a class="linkbtn" href="/api/v1/copies/${c.copy_no}/download">下载</a></td></tr>`).join('')}</tbody></table>`
-    : '<span class="muted">尚未生成副本。</span>';
+    : '<span class="muted">尚未生成/入库副本。</span>';
   onCopyChange();
+}
+
+function originLabel(c){
+  if(c.origin==='intake') return '验收入库·原GUID';
+  if(c.origin==='recovered') return '磁盘恢复';
+  return '母盘生成·新GUID';
+}
+function originBadge(c){
+  if(c.origin==='intake') return '<span class="oktxt">📥 验收入库</span>';
+  if(c.origin==='recovered') return '<span class="muted">扫描恢复</span>';
+  return '<span class="muted">母盘生成</span>';
+}
+
+async function loadInbox(){
+  try{
+    const d = await api('/api/v1/inbox');
+    $('inboxDir').textContent = `${d.inbox_dir} · 收件/副本库同文件系统=${d.inbox_and_store_same_filesystem?'是 ✓':'否 ✗'} · ${d.count} 个来件`;
+    const sel = $('inboxFile');
+    sel.innerHTML = d.files.length
+      ? d.files.map(f=>`<option value="${esc(f.filename)}">${esc(f.filename)}（${f.size_bytes.toLocaleString()} B）</option>`).join('')
+      : '<option value="">（收件目录为空：把 RAW 盘整份投递到 data/inbox/ 后刷新）</option>';
+  }catch(e){ $('inboxDir').textContent = '收件目录读取失败：'+esc(e.message); }
+}
+
+function conflictTable(conflicts){
+  const rows = conflicts.map(c=>{
+    const inc = c.incoming.identifier_type==='disk_guid' ? '磁盘 GUID' : `PARTUUID slot${c.incoming.slot}${c.incoming.partition_name?(' '+c.incoming.partition_name):''}`;
+    const ex = c.existing.identifier_type==='disk_guid' ? '磁盘 GUID' : `PARTUUID slot${c.existing.slot}`;
+    return `<tr><td class="mono">${esc(c.guid)}</td><td>${esc(inc)}</td><td><b class="badtxt">#${c.existing_copy_no}</b>（${esc(ex)}）</td></tr>`;
+  }).join('');
+  return `<table><thead><tr><th>冲突标识（GUID）</th><th>来件位置</th><th>库中已有副本</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+async function acceptIntake(){
+  const name = $('inboxFile').value;
+  if(!name){ toast('收件目录中没有可验收文件',false); return; }
+  $('inboxResult').innerHTML = '<div class="banner warn">正在钉住同一份镜像流式搬运、核验主备 GPT 与查重，大盘请稍候…</div>';
+  try{
+    const d = await api('/api/v1/intake/'+encodeURIComponent(name));
+    const ps = d.intake.guid_preservation.partitions;
+    $('inboxResult').innerHTML = `<div class="banner ok"><b>验收通过，已入库为副本 #${d.copy_no}</b>（${esc(d.filename)}，${d.size_bytes.toLocaleString()} B）
+      <br>SHA256：<span class="mono">${esc(d.sha256)}</span>
+      <br>原磁盘 GUID（PTUUID）：<span class="mono">${esc(d.disk_guid)}</span>
+      <br>原分区 PARTUUID：${ps.map(p=>`slot${p.slot}「${esc(p.name||'')}」=<span class="mono">${esc(p.unique_guid)}</span>`).join('；')}
+      <br>主备 GPT 均通过 CRC32 且逐字节一致；共核对 ${d.intake.guids_checked} 个 GUID，无撞库；来件随后替换/删除不影响读回。</div>`;
+    toast(`验收入库成功：副本 #${d.copy_no}`);
+    await loadCopies(); loadInbox();
+    $('copyNo').value = String(d.copy_no); onCopyChange();
+  }catch(e){
+    const detail = e.payload?.detail;
+    const conflicts = detail?.conflicts;
+    $('inboxResult').innerHTML = `<div class="banner bad"><b>验收入库被拒绝（${esc(detail?.code||'ERROR')}）</b>\n${esc(e.message)}</div>`
+      + (conflicts?.length ? conflictTable(conflicts) : '');
+    toast('验收被拒绝',false);
+  }
 }
 
 function currentCopy(){ return copies.find(c=>String(c.copy_no)===String($('copyNo').value)); }
@@ -252,7 +323,7 @@ async function verifyCopy(){
   }catch(e){ $('verifyResult').innerHTML=`<div class="banner bad">校验失败：${esc(e.message)}</div>`; }
 }
 
-loadMaster(); loadCopies();
+loadMaster(); loadCopies(); loadInbox();
 </script>
 </body>
 </html>

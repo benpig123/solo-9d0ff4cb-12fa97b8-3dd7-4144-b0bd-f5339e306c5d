@@ -8,5 +8,6 @@ tests/
 docs/
 *.md
 data/copies/
+data/inbox/
 data/*.tmp
 /tmp/
