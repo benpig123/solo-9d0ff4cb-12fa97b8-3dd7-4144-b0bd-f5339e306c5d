@@ -1,0 +1,41 @@
+============================= test session starts ==============================
+platform linux -- Python 3.11.2, pytest-9.2.0, pluggy-1.7.0 -- /usr/bin/python3
+cachedir: .pytest_cache
+rootdir: /workspace
+plugins: anyio-4.16.0
+collecting ... collected 26 items
+
+tests/test_api.py::test_health_and_docs PASSED                           [  3%]
+tests/test_api.py::test_master_adjudication PASSED                       [  7%]
+tests/test_api.py::test_create_two_copies_and_metadata PASSED            [ 11%]
+tests/test_api.py::test_range_read_guid_matches_metadata_and_download_overlap PASSED [ 15%]
+tests/test_api.py::test_range_validation_errors PASSED                   [ 19%]
+tests/test_api.py::test_verify_endpoint PASSED                           [ 23%]
+tests/test_api.py::test_count_limit PASSED                               [ 26%]
+tests/test_api.py::test_bad_primary_http_recovery PASSED                 [ 30%]
+tests/test_api.py::test_both_bad_http_refused PASSED                     [ 34%]
+tests/test_api.py::test_inconsistent_http_refused PASSED                 [ 38%]
+tests/test_api.py::test_missing_master_503 PASSED                        [ 42%]
+tests/test_gpt_core.py::test_crc32_known_vector PASSED                   [ 46%]
+tests/test_gpt_core.py::test_fixed_constraints PASSED                    [ 50%]
+tests/test_gpt_core.py::test_gpt_guid_mixed_endian_roundtrip PASSED      [ 53%]
+tests/test_gpt_core.py::test_protective_mbr_layout PASSED                [ 57%]
+tests/test_gpt_core.py::test_bad_disk_size_rejected PASSED               [ 61%]
+tests/test_gpt_core.py::test_sample_master_valid_and_consistent PASSED   [ 65%]
+tests/test_gpt_core.py::test_header_crc_independently_recomputed PASSED  [ 69%]
+tests/test_gpt_core.py::test_copy_gets_independent_guids_and_preserves_content PASSED [ 73%]
+tests/test_gpt_core.py::test_seeded_guid_factory_is_deterministic PASSED [ 76%]
+tests/test_gpt_core.py::test_streaming_file_copy_and_verify PASSED       [ 80%]
+tests/test_gpt_core.py::test_bad_primary_header_rebuild_from_backup PASSED [ 84%]
+tests/test_gpt_core.py::test_bad_primary_entries_rebuild_from_backup PASSED [ 88%]
+tests/test_gpt_core.py::test_both_tables_bad_refused PASSED              [ 92%]
+tests/test_gpt_core.py::test_both_valid_but_inconsistent_refused PASSED  [ 96%]
+tests/test_gpt_core.py::test_fixture_manifest_expected PASSED            [100%]
+
+=============================== warnings summary ===============================
+../tmp/pyhome/.local/lib/python3.11/site-packages/fastapi/testclient.py:1
+  /tmp/pyhome/.local/lib/python3.11/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 26 passed, 1 warning in 9.27s =========================

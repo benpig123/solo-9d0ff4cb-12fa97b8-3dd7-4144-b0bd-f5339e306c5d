@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPT 灾备副本 · 值班控制台</title>
+<style>
+  :root { --bg:#0f172a; --panel:#1e293b; --line:#334155; --txt:#e2e8f0; --mut:#94a3b8;
+          --ok:#22c55e; --bad:#ef4444; --warn:#f59e0b; --accent:#38bdf8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+         background:var(--bg); color:var(--txt); }
+  header { padding:16px 24px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap;
+           gap:12px; align-items:center; background:#111c33; }
+  header h1 { font-size:18px; margin:0; }
+  header nav a { color:var(--accent); text-decoration:none; margin-right:14px; }
+  main { max-width:1180px; margin:0 auto; padding:20px 24px 60px; display:grid; gap:18px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  .panel h2 { font-size:15px; margin:0 0 12px; color:var(--accent); }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:8px 0; }
+  button,input,select { font:inherit; }
+  button { background:var(--accent); color:#062233; border:0; border-radius:6px; padding:7px 14px;
+           cursor:pointer; font-weight:600; }
+  button.sec { background:#334155; color:var(--txt); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  input,select { background:#0b1220; color:var(--txt); border:1px solid var(--line); border-radius:6px;
+                  padding:6px 9px; }
+  table { border-collapse:collapse; width:100%; margin-top:8px; font-size:12.5px; }
+  th,td { border:1px solid var(--line); padding:5px 8px; text-align:left; vertical-align:top; }
+  th { background:#0b1220; color:var(--mut); font-weight:600; }
+  code,.mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px;
+               word-break:break-all; }
+  .banner { border-radius:8px; padding:10px 14px; margin:10px 0; white-space:pre-wrap; }
+  .banner.ok { background:rgba(34,197,94,.12); border:1px solid var(--ok); }
+  .banner.bad { background:rgba(239,68,68,.12); border:1px solid var(--bad); }
+  .banner.warn { background:rgba(245,158,11,.12); border:1px solid var(--warn); }
+  .muted { color:var(--mut); }
+  .oktxt { color:var(--ok); font-weight:700; }
+  .badtxt { color:var(--bad); font-weight:700; }
+  pre.hex { background:#0b1220; border:1px solid var(--line); border-radius:8px; padding:10px;
+            max-height:260px; overflow:auto; white-space:pre-wrap; word-break:break-all; margin:8px 0; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { background:#0b1220; border:1px solid var(--line); color:var(--txt); border-radius:999px;
+          padding:4px 10px; font-size:12px; cursor:pointer; }
+  .chip:hover { border-color:var(--accent); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:900px){ .grid2{ grid-template-columns:1fr; } }
+  .linkbtn { display:inline-block; text-decoration:none; background:#334155; color:var(--txt);
+             border-radius:6px; padding:7px 14px; font-weight:600; }
+  #toast { position:fixed; right:18px; bottom:18px; background:#0b1220; border:1px solid var(--accent);
+           padding:10px 16px; border-radius:8px; display:none; max-width:420px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛟 GPT 灾备数据盘副本 · 值班控制台</h1>
+  <nav>
+    <a href="/docs" target="_blank">/docs (Swagger)</a>
+    <a href="/redoc" target="_blank">/redoc</a>
+    <a href="/healthz" target="_blank">/healthz</a>
+  </nav>
+</header>
+<main>
+  <section class="panel">
+    <h2>① 母盘体检与主备裁决（本地只读 RAW）</h2>
+    <div class="row">
+      <button onclick="loadMaster()">刷新母盘状态</button>
+      <span id="masterPath" class="muted"></span>
+    </div>
+    <div id="masterBanner"></div>
+    <div id="masterTables"></div>
+    <div id="masterPartitions"></div>
+  </section>
+
+  <section class="panel">
+    <h2>② 生成副本（每份分配独立磁盘 GUID 与分区 PARTUUID）</h2>
+    <div class="row">
+      副本数量 <input id="count" type="number" value="2" min="1" max="16" style="width:90px">
+      <button onclick="createCopies()">生成副本</button>
+      <button class="sec" onclick="loadCopies()">刷新副本列表</button>
+    </div>
+    <div id="createResult"></div>
+  </section>
+
+  <section class="panel">
+    <h2>③ 副本清单</h2>
+    <div id="copyList" class="muted">尚未生成副本。</div>
+  </section>
+
+  <section class="panel">
+    <h2>④ 按副本号分段读取 · 核对编号（PARTUUID）</h2>
+    <div class="row">
+      副本号
+      <select id="copyNo" onchange="onCopyChange()"></select>
+      <span id="copyGuid" class="mono muted"></span>
+      <a id="downloadLink" class="linkbtn" href="#" target="_blank">下载整盘 RAW</a>
+      <button class="sec" onclick="verifyCopy()">重新校验 GPT CRC</button>
+    </div>
+    <div id="verifyResult"></div>
+    <div class="row">
+      快捷读取：
+      <div class="chips" id="quickChips"></div>
+    </div>
+    <div class="row">
+      offset <input id="offset" type="number" value="568" style="width:130px">
+      length <input id="length" type="number" value="16" style="width:110px">
+      <button onclick="readRange()">读取范围</button>
+      <button class="sec" onclick="compareWithDownload()">与整盘下载同区间比对</button>
+    </div>
+    <div id="rangeMeta" class="muted"></div>
+    <pre id="rangeHex" class="hex">（尚未读取）</pre>
+    <div id="compareResult"></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let copies = [];
+let lastRange = null; // {offset,length,bytes(Uint8Array)}
+
+function toast(msg, ok=true){ const t=$('toast'); t.textContent=msg; t.style.borderColor=ok?'var(--ok)':'var(--bad)';
+  t.style.display='block'; clearTimeout(t._t); t._t=setTimeout(()=>t.style.display='none', 4200); }
+function esc(s){ return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function hex(u8){ return Array.from(u8).map(b=>b.toString(16).padStart(2,'0')).join(' '); }
+function ascii(u8){ return Array.from(u8).map(b=>(b>=32&&b<127)?String.fromCharCode(b):'.').join(''); }
+// GPT 磁盘 GUID 为混合端序（Data1/2/3 小端），换算为标准 UUID 字符串
+function gptBytesToUuid(b){
+  const h = [...b].map(x=>x.toString(16).padStart(2,'0')).join('');
+  const rev = (s,n)=>s.match(new RegExp('.{'+n+'}','g')).map(x=>x.split('').reverse().join('')).join('');
+  const d1 = rev(h.slice(0,8),2), d2 = rev(h.slice(8,12),2), d3 = rev(h.slice(12,16),2);
+  return `${d1}-${d2}-${d3}-${h.slice(16,20)}-${h.slice(20,32)}`.toUpperCase();
+}
+async function api(path, opts){ const r = await fetch(path, opts); let j=null;
+  try{ j = await r.json(); }catch(e){}
+  if(!r.ok){ const msg = j?.detail?.message || j?.detail || r.statusText;
+    const err = new Error(typeof msg==='string'?msg:JSON.stringify(msg)); err.payload=j; throw err; }
+  return j; }
+
+async function loadMaster(){
+  try{
+    const d = await api('/api/v1/master');
+    $('masterPath').textContent = `${d.master.path} · ${d.master.size_bytes} 字节 · ${d.master.sector_size}B 扇区`;
+    const a = d.adjudication;
+    if(a.decision==='refuse'){
+      $('masterBanner').innerHTML = `<div class="banner bad"><b>拒绝生成：${esc(a.code)}</b>\n${esc(a.message)}\n主表原因：${esc(a.primary_reason)}\n备份表原因：${esc(a.backup_reason)}</div>`;
+    } else {
+      $('masterBanner').innerHTML = `<div class="banner ok"><b>裁决：${esc(a.mode)}（来源 ${esc(a.source_table)}）</b>\n${esc(a.message)}</div>`;
+    }
+    const trow = t => `<tr><td>${t.kind==='primary' ? '主表（头 LBA1 / 数组 LBA2）' : '备份表（头末扇区 / 数组倒数 33 扇区起）'}</td>
+      <td class="${t.valid?'oktxt':'badtxt'}">${t.valid?'有效 ✓':'无效 ✗'}</td>
+      <td class="mono">${t.header?esc(t.header.disk_guid):'—'}</td>
+      <td class="mono">${t.header?esc(t.header.header_crc32):'—'}</td>
+      <td class="mono">${t.header?esc(t.header.entries_crc32):'—'}</td>
+      <td>${t.valid? t.used_partition_count+' 个分区' : esc(t.reason)}</td></tr>`;
+    $('masterTables').innerHTML = `<table><thead><tr><th>表</th><th>状态</th><th>磁盘 GUID</th><th>头 CRC32</th><th>数组 CRC32</th><th>说明</th></tr></thead><tbody>
+      ${trow(d.master.primary)}${trow(d.master.backup)}</tbody></table>`;
+    const rows = d.partitions.map(p=>`<tr><td>${p.slot}</td><td>${esc(p.name)}</td><td class="mono">${esc(p.type_guid)}</td>
+      <td class="mono">${esc(p.unique_guid)}</td><td>${p.start_lba}..${p.end_lba}</td>
+      <td>${p.size_bytes} B</td><td class="mono">${p.unique_guid_offset}</td></tr>`).join('');
+    $('masterPartitions').innerHTML = `<table><thead><tr><th>slot</th><th>名称</th><th>类型 GUID</th><th>母盘唯一 GUID</th><th>LBA 范围</th><th>大小</th><th>PARTUUID 字节偏移</th></tr></thead><tbody>${rows}</tbody></table>`;
+  }catch(e){ $('masterBanner').innerHTML = `<div class="banner bad">母盘读取失败：${esc(e.message)}</div>`; }
+}
+
+async function createCopies(){
+  const count = Math.max(1, Math.min(16, parseInt($('count').value||'2',10)));
+  $('createResult').innerHTML = '<div class="banner warn">正在复制整盘并重建 GPT，请稍候…</div>';
+  try{
+    const d = await api('/api/v1/copies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({count})});
+    $('createResult').innerHTML = `<div class="banner ok">批次 ${esc(d.batch_id)} 已生成 ${d.count} 份副本。${esc(d.source_adjudication.message)}</div>`;
+    toast(`已生成 ${d.count} 份副本`);
+    await loadCopies();
+  }catch(e){ $('createResult').innerHTML = `<div class="banner bad">生成被拒绝：${esc(e.message)}</div>`; toast('生成失败',false); }
+}
+
+async function loadCopies(){
+  const d = await api('/api/v1/copies'); copies = d.copies;
+  const sel = $('copyNo'); const cur = sel.value;
+  sel.innerHTML = copies.map(c=>`<option value="${c.copy_no}">副本 #${c.copy_no}（${c.size_bytes} B）</option>`).join('');
+  if(copies.length){ sel.value = cur || copies[0].copy_no; }
+  $('copyList').innerHTML = copies.length ? `<table><thead><tr><th>副本号</th><th>批次</th><th>来源表</th><th>磁盘 GUID（新）</th><th>分区数</th><th>SHA256</th><th>操作</th></tr></thead><tbody>
+    ${copies.map(c=>`<tr><td><b>#${c.copy_no}</b></td><td class="mono">${esc(c.batch_id)}</td><td>${esc(c.source_table)} / ${esc(c.mode)}</td>
+      <td class="mono">${esc(c.disk_guid)}</td><td>${c.partitions.length}</td><td class="mono">${esc((c.sha256||'').slice(0,16))}…</td>
+      <td><a class="linkbtn" href="/api/v1/copies/${c.copy_no}/download">下载</a></td></tr>`).join('')}</tbody></table>`
+    : '<span class="muted">尚未生成副本。</span>';
+  onCopyChange();
+}
+
+function currentCopy(){ return copies.find(c=>String(c.copy_no)===String($('copyNo').value)); }
+function onCopyChange(){
+  const c = currentCopy(); if(!c){ $('copyGuid').textContent=''; $('downloadLink').href='#'; $('quickChips').innerHTML=''; return; }
+  $('copyGuid').textContent = '磁盘 GUID = ' + c.disk_guid;
+  $('downloadLink').href = `/api/v1/copies/${c.copy_no}/download`;
+  const chips = [`<span class="chip" onclick="quick(568,16,'磁盘 GUID（主头 LBA1+56）')">磁盘GUID @568</span>`];
+  c.partitions.forEach(p=>{
+    chips.push(`<span class="chip" onclick="quick(${p.unique_guid_offset},16,'${esc(p.name)} PARTUUID')">${esc(p.name)} PARTUUID @${p.unique_guid_offset}</span>`);
+    chips.push(`<span class="chip" onclick="quick(${p.payload_offset},512,'${esc(p.name)} 分区首扇区')">${esc(p.name)} 首扇区 @${p.payload_offset}</span>`);
+  });
+  $('quickChips').innerHTML = chips.join('');
+  $('verifyResult').innerHTML=''; $('compareResult').innerHTML=''; lastRange=null;
+}
+function quick(offset,length,label){ $('offset').value=offset; $('length').value=length; $('rangeMeta').dataset.label=label; readRange(); }
+
+async function readRange(){
+  const c = currentCopy(); if(!c){ toast('请先生成并选择副本',false); return; }
+  const offset = parseInt($('offset').value,10), length = parseInt($('length').value,10);
+  if(!(offset>=0) || !(length>=1)){ toast('offset/length 不合法',false); return; }
+  const r = await fetch(`/api/v1/copies/${c.copy_no}/range?offset=${offset}&length=${length}`);
+  if(!r.ok){ const j=await r.json().catch(()=>null); $('rangeHex').textContent='读取失败：'+(j?.detail?.message||r.status); return; }
+  const buf = new Uint8Array(await r.arrayBuffer()); lastRange={offset,length:buf.length,bytes:buf};
+  $('rangeHex').textContent = `HEX:\n${hex(buf)}\n\nASCII:\n${ascii(buf)}`;
+  const sha = r.headers.get('X-SHA256')||'';
+  $('rangeMeta').innerHTML = `${esc($('rangeMeta').dataset.label||'自定义范围')} · Content-Range: <span class="mono">${esc(r.headers.get('Content-Range'))}</span>
+    · X-SHA256: <span class="mono">${esc(sha)}</span>`;
+  // 若读取的是 16 字节 GUID 字段，自动换算并与元数据核对
+  if(buf.length===16){
+    const uuid = gptBytesToUuid(buf);
+    const expectDisk = c.disk_guid.toUpperCase();
+    const p = c.partitions.find(p=>p.unique_guid_offset===offset);
+    const expectP = p ? p.unique_guid.toUpperCase() : null;
+    if(uuid===expectDisk){ $('compareResult').innerHTML=`<div class="banner ok">字节解码为磁盘 GUID ${uuid}，与副本元数据一致 ✓（副本 #${c.copy_no} 编号核对通过）</div>`; }
+    else if(expectP && uuid===expectP){ $('compareResult').innerHTML=`<div class="banner ok">字节解码为分区 PARTUUID ${uuid}，与「${esc(p.name)}」元数据一致 ✓（副本 #${c.copy_no} 编号核对通过）</div>`; }
+    else { $('compareResult').innerHTML=`<div class="banner warn">该 16 字节解码为 ${uuid}；元数据磁盘 GUID=${expectDisk}${expectP?'，分区 '+expectP:''}</div>`; }
+  }
+}
+
+async function compareWithDownload(){
+  if(!lastRange){ toast('请先读取一个范围',false); return; }
+  const c = currentCopy(); const {offset,bytes} = lastRange;
+  $('compareResult').innerHTML = '<div class="banner warn">正在下载整盘并比对重叠字节…</div>';
+  try{
+    const r = await fetch(`/api/v1/copies/${c.copy_no}/download`);
+    if(!r.ok) throw new Error('download '+r.status);
+    const full = new Uint8Array(await r.arrayBuffer());
+    const slice = full.slice(offset, offset+bytes.length);
+    let same = slice.length===bytes.length;
+    if(same) for(let i=0;i<bytes.length;i++){ if(slice[i]!==bytes[i]){ same=false; break; } }
+    $('compareResult').innerHTML = same
+      ? `<div class="banner ok">重叠一致 ✓：/range 读取的 [${offset}, ${offset+bytes.length}) 共 ${bytes.length} 字节，与 /download 整盘镜像同区间逐字节相同（整盘 ${full.length} 字节）。</div>`
+      : `<div class="banner bad">重叠不一致 ✗：分段读取与整盘下载在区间 [${offset}, ${offset+bytes.length}) 存在差异。</div>`;
+  }catch(e){ $('compareResult').innerHTML=`<div class="banner bad">比对失败：${esc(e.message)}</div>`; }
+}
+
+async function verifyCopy(){
+  const c = currentCopy(); if(!c) return;
+  try{
+    const d = await api(`/api/v1/copies/${c.copy_no}/verify`);
+    $('verifyResult').innerHTML = `<div class="banner ${d.overall_valid?'ok':'bad'}">
+      副本 #${c.copy_no} 自检：${d.overall_valid?'主备 GPT 均通过 CRC32 且相互一致 ✓':'存在问题 ✗'}
+      （主表 ${d.primary.valid?'有效':'无效'}；备份表 ${d.backup.valid?'有效':'无效'}；数组逐字节相同=${d.arrays_identical}）
+      ${d.consistency_problems.length? '\n'+d.consistency_problems.join('\n'):''}</div>`;
+  }catch(e){ $('verifyResult').innerHTML=`<div class="banner bad">校验失败：${esc(e.message)}</div>`; }
+}
+
+loadMaster(); loadCopies();
+</script>
+</body>
+</html>

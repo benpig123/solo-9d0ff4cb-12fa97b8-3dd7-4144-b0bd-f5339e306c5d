@@ -1,0 +1,31 @@
+services:
+  gpt-dr-copy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: gpt-dr-copy-service:1.0.0
+    container_name: gpt-dr-copy
+    ports:
+      - "8080:8000"
+    environment:
+      # 容器内母盘路径；默认使用随仓库/镜像提供的演示样盘
+      MASTER_RAW_PATH: /app/data/sample-master.raw
+      # 生成的副本与注册表落盘位置（绑定到宿主机 ./data/copies）
+      COPY_STORE_DIR: /app/data/copies
+      MAX_RANGE_BYTES: "67108864"
+      MAX_BATCH: "16"
+      MAX_TOTAL_COPIES: "100"
+    volumes:
+      # 仓库内 data/ 含 sample-master.raw；副本写入 data/copies/，重启不丢
+      - ./data:/app/data
+      # 值班员若要处理自己的只读母盘，可把母盘挂进容器并修改上面的
+      # MASTER_RAW_PATH，例如：
+      #   - /srv/dr/master.raw:/masters/master.raw:ro
+      #   MASTER_RAW_PATH=/masters/master.raw
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5); sys.exit(0 if r.status == 200 else 1)"]
+      interval: 10s
+      timeout: 8s
+      start_period: 20s
+      retries: 6
